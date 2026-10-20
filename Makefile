@@ -59,6 +59,15 @@ endif
 LIBDIRS	:=	$(CURDIR)/portlibs/ppc
 
 #---------------------------------------------------------------------------------
+# The .dol that goes into the Homebrew Channel package
+#---------------------------------------------------------------------------------
+ifeq ($(NO_DOLXZ),1)
+BOOT_DOL	=	$(TARGET).dol
+else
+BOOT_DOL	=	$(TARGET)-xz.dol
+endif
+
+#---------------------------------------------------------------------------------
 # no real need to edit anything past this point unless you need to add additional
 # rules for different file extensions
 #---------------------------------------------------------------------------------
@@ -110,7 +119,7 @@ export INCLUDE	:=	$(foreach dir,$(INCLUDES), -iquote $(CURDIR)/$(dir)) \
 export LIBPATHS	:= -L$(LIBOGC_LIB) $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 
 export OUTPUT	:=	$(CURDIR)/$(TARGET)
-.PHONY: $(BUILD) clean
+.PHONY: $(BUILD) clean dist
 
 #---------------------------------------------------------------------------------
 $(BUILD):
@@ -120,7 +129,14 @@ $(BUILD):
 #---------------------------------------------------------------------------------
 clean:
 	@echo clean ...
-	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).dol
+	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).dol $(OUTPUT)-xz.dol dist
+
+#---------------------------------------------------------------------------------
+dist: $(BUILD)
+	@rm -rf dist && mkdir -p dist/apps/GlowWii
+	@cp $(BOOT_DOL) dist/apps/GlowWii/boot.dol
+	@cp apps/GlowWii/meta.xml apps/GlowWii/icon.png dist/apps/GlowWii/
+	@echo "dist/apps/GlowWii ready - copy the 'apps' folder to the root of your SD card"
 
 #---------------------------------------------------------------------------------
 run:
@@ -135,6 +151,14 @@ DEPENDS	:=	$(OFILES:.o=.d)
 #---------------------------------------------------------------------------------
 # main targets
 #---------------------------------------------------------------------------------
+# Self-extracting xz-compressed copy of the .dol (FIX94's dolxz, see
+# scripts/dolxz.sh). It is the default target; NO_DOLXZ=1 skips it.
+ifneq ($(NO_DOLXZ),1)
+$(OUTPUT)-xz.dol: $(OUTPUT).dol
+	@echo compressing ... $(notdir $@)
+	@sh $(dir $(OUTPUT))scripts/dolxz.sh $< $@
+endif
+
 $(OUTPUT).dol: $(OUTPUT).elf
 $(OUTPUT).elf: $(OFILES)
 

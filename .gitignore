@@ -5,3 +5,5 @@ portlibs/
 *.d
 *.elf
 *.dol
+dist/
+.dolxz/
