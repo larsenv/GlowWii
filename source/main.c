@@ -348,12 +348,12 @@ static void input_shutdown(void)
 {
     WIILIGHT_TurnOff();
     kbd_thread_should_run = false;
-    usleep(400);
-    USBKeyboard_Close();
-    USBKeyboard_Deinitialize();
+    // join first: the thread still calls USBKeyboard_Scan until it sees the flag
     if (kbd_thread_hndl != LWP_THREAD_NULL)
         LWP_JoinThread(kbd_thread_hndl, 0);
     kbd_thread_hndl = LWP_THREAD_NULL;
+    USBKeyboard_Close();
+    USBKeyboard_Deinitialize();
 
 #ifdef HAVE_SICKSAXIS
     if (ds3_initialized) {
@@ -615,6 +615,7 @@ int solidlightmenu()
 
         if (pressed & WPAD_BUTTON_1)
         {
+            WIILIGHT_TurnOff(); // don't leave the solid light on in the pattern menu
             return 0;
         }
 
