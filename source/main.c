@@ -24,13 +24,13 @@
 struct timespec _wiilight_timeOn;
 struct timespec _wiilight_timeOff;
 
-int WIILIGHT_IsOn;
+volatile int WIILIGHT_IsOn;
 int WIILIGHT_Level;
 
 void _wiilight_turn(int enable);
 static void *_wiilight_loop(void *arg);
 static vu32 *_wiilight_reg = (u32 *)0xCD0000C0;
-lwp_t _wiilight_thread;
+lwp_t _wiilight_thread = LWP_THREAD_NULL;
 
 void WIILIGHT_Init();
 void WIILIGHT_TurnOn();
@@ -64,9 +64,11 @@ bool isDolphin(void)
     s32 checkDolphin;
     checkDolphin = IOS_Open("/dev/dolphin", IPC_OPEN_NONE);
     if (checkDolphin >= 0)
+    {
+        IOS_Close(checkDolphin);
         return true;
-    else
-        return false;
+    }
+    return false;
 }
 
 bool isvWii(void)
@@ -129,7 +131,13 @@ void _wiilight_turn(int enable)
 
 void WIILIGHT_TurnOff()
 {
-    WIILIGHT_IsOn = false;
+    WIILIGHT_IsOn = 0;
+    if (_wiilight_thread != LWP_THREAD_NULL)
+    {
+        LWP_JoinThread(_wiilight_thread, NULL);
+        _wiilight_thread = LWP_THREAD_NULL;
+    }
+    _wiilight_turn(0);
 }
 
 //
@@ -138,8 +146,14 @@ void WIILIGHT_TurnOff()
 
 void WIILIGHT_TurnOn()
 {
-    WIILIGHT_IsOn = true;
-    LWP_CreateThread(&_wiilight_thread, _wiilight_loop, NULL, NULL, 0, 80);
+    if (WIILIGHT_IsOn || _wiilight_thread != LWP_THREAD_NULL)
+        return;
+    WIILIGHT_IsOn = 1;
+    if (LWP_CreateThread(&_wiilight_thread, _wiilight_loop, NULL, NULL, 0, 80) < 0)
+    {
+        WIILIGHT_IsOn = 0;
+        _wiilight_thread = LWP_THREAD_NULL;
+    }
 }
 
 void WIILIGHT_Toggle()
@@ -255,7 +269,7 @@ static u32 poll_ds3(int down)
 /* USB Keyboard support */
 static lwp_t kbd_thread_hndl = LWP_THREAD_NULL;
 static volatile bool kbd_thread_should_run = false;
-static u32 kbd_buttons;
+static volatile u32 kbd_buttons;
 
 // from Priiloader (/tools/Dacoslove/source/Input.cpp)
 static void KBEventHandler(USBKeyboard_event event)
@@ -332,6 +346,7 @@ static void *kbd_thread(void *userp)
 
 static void input_shutdown(void)
 {
+    WIILIGHT_TurnOff();
     kbd_thread_should_run = false;
     usleep(400);
     USBKeyboard_Close();
@@ -446,7 +461,7 @@ MENU:
             printf("This tool doesn't work on Dolphin Emulator.\n");
             printf("Dolphin Emulator doesn't emulate the disc drive light.\n");
             printf("\nExiting...");
-            return 1;
+            return 255;
         }
 
         else if (isvWii())
@@ -454,7 +469,7 @@ MENU:
             printf("This tool doesn't work on a Wii U.\n");
             printf("The Wii U doesn't have a disc drive light.\n");
             printf("\nExiting...");
-            return 1;
+            return 255;
         }
 
         printf("Select the pattern to use:       \b\b\b\b\b\b");
@@ -501,9 +516,9 @@ MENU:
         {
             int cmd = solidlightmenu();
 
-            if (cmd == 1)
+            if (cmd == 255)
             {
-                return 1;
+                return 255;
             }
 
             else if (cmd == 0)
@@ -515,7 +530,7 @@ MENU:
         if (pressed & WPAD_BUTTON_HOME)
         {
             printf("\n\nExiting...");
-            return 1;
+            return 255;
         }
     }
 
