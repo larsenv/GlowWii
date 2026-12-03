@@ -446,6 +446,28 @@ int pattern_selectionmenu(int selection)
     u32 pressed;
     u32 pattern_count = 17;
 
+    if (isDolphin())
+    {
+        resetscreen();
+        printf("\x1B[%d;%dH", 5, 0);
+        printf("GlowWii v1.1 - By Larsenv\n\n");
+        printf("This tool doesn't work on Dolphin Emulator.\n");
+        printf("Dolphin Emulator doesn't emulate the disc drive light.\n");
+        printf("\nExiting...");
+        return 255;
+    }
+
+    if (isvWii())
+    {
+        resetscreen();
+        printf("\x1B[%d;%dH", 5, 0);
+        printf("GlowWii v1.1 - By Larsenv\n\n");
+        printf("This tool doesn't work on a Wii U.\n");
+        printf("The Wii U doesn't have a disc drive light.\n");
+        printf("\nExiting...");
+        return 255;
+    }
+
 MENU:
     while (true)
     {
@@ -455,22 +477,6 @@ MENU:
 
         printf("\x1B[%d;%dH", 5, 0); // move console cursor to y/x
         printf("GlowWii v1.1 - By Larsenv\n\n");
-
-        if (isDolphin())
-        {
-            printf("This tool doesn't work on Dolphin Emulator.\n");
-            printf("Dolphin Emulator doesn't emulate the disc drive light.\n");
-            printf("\nExiting...");
-            return 255;
-        }
-
-        else if (isvWii())
-        {
-            printf("This tool doesn't work on a Wii U.\n");
-            printf("The Wii U doesn't have a disc drive light.\n");
-            printf("\nExiting...");
-            return 255;
-        }
 
         printf("Select the pattern to use:       \b\b\b\b\b\b");
 
