@@ -2,18 +2,10 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <ogcsys.h>
+#include <ogc/lwp_watchdog.h>
 #include <wiiuse/wpad.h>
-#include <ogc/usb.h>
-#include <wiikeyboard/usbkeyboard.h>
-#ifdef HAVE_WIIDRC
-#include <wiidrc/wiidrc.h>
-#endif
-#ifdef HAVE_WUPC
-#include <wupc/wupc.h>
-#endif
-#ifdef HAVE_SICKSAXIS
-#include <sicksaxis.h>
-#endif
+#include <input_wii.h>
+#include <wiiupdate.h>
 #include "patterns.h"
 
 #define DI_BUTTONS_DOWN 0
@@ -192,233 +184,42 @@ static void *_wiilight_loop(void *arg)
     return NULL;
 }
 
-#ifdef HAVE_SICKSAXIS
-static struct ss_device ds3;
-static int ds3_initialized;
-static u32 ds3_previous;
-#endif
-
-static u32 map_classic(u32 buttons)
-{
-    u32 out = 0;
-    if (buttons & WPAD_CLASSIC_BUTTON_ZR) out |= WPAD_BUTTON_PLUS;
-    if (buttons & WPAD_CLASSIC_BUTTON_ZL) out |= WPAD_BUTTON_MINUS;
-    if (buttons & WPAD_CLASSIC_BUTTON_PLUS)  out |= WPAD_BUTTON_PLUS;
-    if (buttons & WPAD_CLASSIC_BUTTON_MINUS) out |= WPAD_BUTTON_MINUS;
-    if (buttons & WPAD_CLASSIC_BUTTON_A)     out |= WPAD_BUTTON_A;
-    if (buttons & WPAD_CLASSIC_BUTTON_B)     out |= WPAD_BUTTON_B;
-    if (buttons & WPAD_CLASSIC_BUTTON_X)     out |= WPAD_BUTTON_2;
-    if (buttons & WPAD_CLASSIC_BUTTON_Y)     out |= WPAD_BUTTON_1;
-    if (buttons & WPAD_CLASSIC_BUTTON_HOME)  out |= WPAD_BUTTON_HOME;
-    if (buttons & WPAD_CLASSIC_BUTTON_UP)    out |= WPAD_BUTTON_UP;
-    if (buttons & WPAD_CLASSIC_BUTTON_DOWN)  out |= WPAD_BUTTON_DOWN;
-    if (buttons & WPAD_CLASSIC_BUTTON_LEFT)  out |= WPAD_BUTTON_LEFT;
-    if (buttons & WPAD_CLASSIC_BUTTON_RIGHT) out |= WPAD_BUTTON_RIGHT;
-    return out;
-}
-
-#ifdef HAVE_WIIDRC
-static u32 map_drc(u32 buttons)
-{
-    u32 out = 0;
-    if (buttons & (WIIDRC_BUTTON_R | WIIDRC_BUTTON_ZR)) out |= WPAD_BUTTON_PLUS;
-    if (buttons & (WIIDRC_BUTTON_L | WIIDRC_BUTTON_ZL)) out |= WPAD_BUTTON_MINUS;
-    if (buttons & WIIDRC_BUTTON_PLUS)  out |= WPAD_BUTTON_PLUS;
-    if (buttons & WIIDRC_BUTTON_MINUS) out |= WPAD_BUTTON_MINUS;
-    if (buttons & WIIDRC_BUTTON_A)     out |= WPAD_BUTTON_A;
-    if (buttons & WIIDRC_BUTTON_B)     out |= WPAD_BUTTON_B;
-    if (buttons & WIIDRC_BUTTON_X)     out |= WPAD_BUTTON_2;
-    if (buttons & WIIDRC_BUTTON_Y)     out |= WPAD_BUTTON_1;
-    if (buttons & WIIDRC_BUTTON_HOME)  out |= WPAD_BUTTON_HOME;
-    if (buttons & WIIDRC_BUTTON_UP)    out |= WPAD_BUTTON_UP;
-    if (buttons & WIIDRC_BUTTON_DOWN)  out |= WPAD_BUTTON_DOWN;
-    if (buttons & WIIDRC_BUTTON_LEFT)  out |= WPAD_BUTTON_LEFT;
-    if (buttons & WIIDRC_BUTTON_RIGHT) out |= WPAD_BUTTON_RIGHT;
-    return out;
-}
-#endif
-
-#ifdef HAVE_SICKSAXIS
-static u32 poll_ds3(int down)
-{
-    if (!ds3_initialized) return 0;
-    if (!ss_is_connected(&ds3)) {
-        ds3_previous = 0;
-        if (ss_open(&ds3) > 0) ss_start_reading(&ds3);
-        else return 0;
-    }
-    const struct SS_BUTTONS *b = &ds3.pad.buttons;
-    u32 held = 0;
-    if (b->start || b->R1 || b->R2) held |= WPAD_BUTTON_PLUS;
-    if (b->select || b->L1 || b->L2) held |= WPAD_BUTTON_MINUS;
-    if (b->cross) held |= WPAD_BUTTON_A;
-    if (b->circle) held |= WPAD_BUTTON_B;
-    if (b->triangle) held |= WPAD_BUTTON_2;
-    if (b->square) held |= WPAD_BUTTON_1;
-    if (b->PS) held |= WPAD_BUTTON_HOME;
-    if (b->up) held |= WPAD_BUTTON_UP;
-    if (b->down) held |= WPAD_BUTTON_DOWN;
-    if (b->left) held |= WPAD_BUTTON_LEFT;
-    if (b->right) held |= WPAD_BUTTON_RIGHT;
-    u32 pressed = held & ~ds3_previous;
-    ds3_previous = held;
-    return down ? pressed : held;
-}
-#endif
-
-/* USB Keyboard support */
-static lwp_t kbd_thread_hndl = LWP_THREAD_NULL;
-static volatile bool kbd_thread_should_run = false;
-static volatile u32 kbd_buttons;
-
-// from Priiloader (/tools/Dacoslove/source/Input.cpp)
-static void KBEventHandler(USBKeyboard_event event)
-{
-    if (event.type != USBKEYBOARD_PRESSED && event.type != USBKEYBOARD_RELEASED)
-        return;
-
-    u32 button = 0;
-
-    switch (event.keyCode)
-    {
-    case 0x52: // Up
-        button = WPAD_BUTTON_UP;
-        break;
-    case 0x51: // Down
-        button = WPAD_BUTTON_DOWN;
-        break;
-    case 0x50: // Left
-        button = WPAD_BUTTON_LEFT;
-        break;
-    case 0x4F: // Right
-        button = WPAD_BUTTON_RIGHT;
-        break;
-    case 0x28: // Enter
-    case 0x58: // Enter (Numpad)
-        button = WPAD_BUTTON_A;
-        break;
-    case 0x2A: // Backspace
-        button = WPAD_BUTTON_B;
-        break;
-    case 0x1B: // X
-        button = WPAD_BUTTON_1;
-        break;
-    case 0x1C: // Y
-        button = WPAD_BUTTON_2;
-        break;
-    case 0x4C: // Delete
-        button = WPAD_BUTTON_MINUS;
-        break;
-    case 0x29: // ESC
-    case 0x4A: // Home
-        button = WPAD_BUTTON_HOME;
-        break;
-
-    default:
-        break;
-    }
-
-    if (event.type == USBKEYBOARD_PRESSED)
-        kbd_buttons |= button;
-    else
-        kbd_buttons &= ~button;
-}
-
-static void *kbd_thread(void *userp)
-{
-    while (kbd_thread_should_run)
-    {
-        if (!USBKeyboard_IsConnected() && USBKeyboard_Open(KBEventHandler))
-        {
-            for (int i = 0; i < 3; i++)
-            {
-                USBKeyboard_SetLed(i, 1);
-                usleep(250000);
-            }
-        }
-
-        USBKeyboard_Scan();
-        usleep(400);
-    }
-
-    return NULL;
-}
-
 static void input_shutdown(void)
 {
     WIILIGHT_TurnOff();
-    kbd_thread_should_run = false;
-    // join first: the thread still calls USBKeyboard_Scan until it sees the flag
-    if (kbd_thread_hndl != LWP_THREAD_NULL)
-        LWP_JoinThread(kbd_thread_hndl, 0);
-    kbd_thread_hndl = LWP_THREAD_NULL;
-    USBKeyboard_Close();
-    USBKeyboard_Deinitialize();
-
-#ifdef HAVE_SICKSAXIS
-    if (ds3_initialized) {
-        if (ss_is_connected(&ds3)) ss_stop_reading(&ds3);
-        ss_close(&ds3);
-    }
-#endif
-#ifdef HAVE_WUPC
-    WUPC_Shutdown();
-#endif
+    INPUT_Shutdown();
 }
 
+// Controllers, GameCube pads and USB keyboards, all folded onto WPAD_BUTTON_*
+// by libwiiinput (the optional HAVE_* controllers are built into it).
 u32 DetectInput(u8 DownOrHeld)
 {
-    const int down = DownOrHeld == DI_BUTTONS_DOWN;
-    u32 pressed = 0, buttons = 0, gcpressed = 0;
     VIDEO_WaitVSync();
+    INPUT_Update();
+    return DownOrHeld == DI_BUTTONS_DOWN ? INPUT_ButtonsDown() : INPUT_ButtonsHeld();
+}
 
-#ifdef HAVE_WUPC
-    WUPC_UpdateButtonStats();
-    for (int chan = 0; chan < 4; chan++)
-        buttons |= down ? WUPC_ButtonsDown(chan) : WUPC_ButtonsHeld(chan);
-    pressed |= map_classic(buttons);
-#endif
+static u32 UpdateButtons(void)
+{
+    INPUT_Update();
+    return INPUT_ButtonsDown();
+}
 
-    buttons = 0;
-    if (WPAD_ScanPads() > WPAD_ERR_NONE) {
-        for (int chan = 0; chan < 4; chan++)
-            buttons |= down ? WPAD_ButtonsDown(chan) : WPAD_ButtonsHeld(chan);
-        pressed |= buttons | map_classic(buttons);
-    }
-
-#ifdef HAVE_WIIDRC
-    if (WiiDRC_Inited() && WiiDRC_Connected() && WiiDRC_ScanPads()) {
-        buttons = down ? WiiDRC_ButtonsDown() : WiiDRC_ButtonsHeld();
-        pressed |= map_drc(buttons);
-    }
-#endif
-#ifdef HAVE_SICKSAXIS
-    pressed |= poll_ds3(down);
-#endif
-
-    if (PAD_ScanPads() > PAD_ERR_NONE) {
-        for (int chan = 0; chan < 4; chan++)
-            gcpressed |= down ? PAD_ButtonsDown(chan) : PAD_ButtonsHeld(chan);
-        if (gcpressed & PAD_TRIGGER_R) pressed |= WPAD_BUTTON_PLUS;
-        if (gcpressed & PAD_TRIGGER_L) pressed |= WPAD_BUTTON_MINUS;
-        if (gcpressed & PAD_BUTTON_A) pressed |= WPAD_BUTTON_A;
-        if (gcpressed & PAD_BUTTON_B) pressed |= WPAD_BUTTON_B;
-        if (gcpressed & PAD_BUTTON_X) pressed |= WPAD_BUTTON_2;
-        if (gcpressed & PAD_BUTTON_Y) pressed |= WPAD_BUTTON_1;
-        if (gcpressed & PAD_BUTTON_MENU) pressed |= WPAD_BUTTON_HOME;
-        if (gcpressed & PAD_BUTTON_UP) pressed |= WPAD_BUTTON_UP;
-        if (gcpressed & PAD_BUTTON_DOWN) pressed |= WPAD_BUTTON_DOWN;
-        if (gcpressed & PAD_BUTTON_LEFT) pressed |= WPAD_BUTTON_LEFT;
-        if (gcpressed & PAD_BUTTON_RIGHT) pressed |= WPAD_BUTTON_RIGHT;
-    }
-
-    // USB keyboard: kbd_buttons is consumed here so a physical key press
-    // fires once (edge-triggered), matching the DI_BUTTONS_DOWN semantics
-    // every DetectInput() caller in this file actually uses.
-    pressed |= kbd_buttons;
-    kbd_buttons = 0;
-
-    return pressed;
+// Sleep for ms milliseconds but keep reading input, so A/B/HOME work during
+// long pattern steps. Returns the A/B/HOME buttons pressed meanwhile, or 0.
+static u32 wait_ms(u32 ms)
+{
+    const u32 mask = WPAD_BUTTON_A | WPAD_BUTTON_B | WPAD_BUTTON_HOME;
+    u64 start = gettime();
+    do
+    {
+        INPUT_Update();
+        u32 down = INPUT_ButtonsDown() & mask;
+        if (down)
+            return down;
+        usleep(4000);
+    } while (diff_msec(start, gettime()) < ms);
+    return 0;
 }
 
 char *PatternNames[17] = {
@@ -454,6 +255,7 @@ int pattern_selectionmenu(int selection)
         printf("This tool doesn't work on Dolphin Emulator.\n");
         printf("Dolphin Emulator doesn't emulate the disc drive light.\n");
         printf("\nExiting...");
+        sleep(4);
         return 255;
     }
 
@@ -465,6 +267,7 @@ int pattern_selectionmenu(int selection)
         printf("This tool doesn't work on a Wii U.\n");
         printf("The Wii U doesn't have a disc drive light.\n");
         printf("\nExiting...");
+        sleep(4);
         return 255;
     }
 
@@ -636,26 +439,7 @@ int solidlightmenu()
 int main(int argc, char **argv)
 {
     VIDEO_Init();
-    PAD_Init();
-#ifdef HAVE_WUPC
-    WUPC_Init();
-#endif
-    WPAD_Init();
-#ifdef HAVE_WIIDRC
-    WiiDRC_Init();
-#endif
-    USB_Initialize();
-#ifdef HAVE_SICKSAXIS
-    if (ss_init() >= 0 && ss_initialize(&ds3) >= 0) {
-        ds3_initialized = 1;
-        if (ss_open(&ds3) > 0) ss_start_reading(&ds3);
-    }
-#endif
-
-    USBKeyboard_Initialize();
-    kbd_thread_should_run = true;
-    LWP_CreateThread(&kbd_thread_hndl, kbd_thread, 0, 0, 0x4000, 0x7F);
-
+    INPUT_InitEx(INPUT_INIT_NO_POINTER | INPUT_INIT_NO_MOUSE);
     atexit(input_shutdown);
 
     rmode = VIDEO_GetPreferredMode(NULL);
@@ -670,6 +454,12 @@ int main(int argc, char **argv)
     VIDEO_WaitVSync();
     if (rmode->viTVMode & VI_NON_INTERLACE)
         VIDEO_WaitVSync();
+
+    // One update check at boot: B skips it, failures are silent.
+    printf("\x1b[2;0H");
+    WIIUPDATE_SetAppPath(argc > 0 ? argv[0] : NULL);
+    if (WIIUPDATE_CheckConsole("larsenv", "GlowWii", APP_VERSION, UpdateButtons) == WIIUPDATE_UPDATED)
+        return 0;
 
     // Inits
     WIILIGHT_Init();
@@ -700,19 +490,18 @@ PICK:
         // Main App
         while (1)
         {
-            for (int i = 0; i < sizeof(LightPatterns[pattern_num]) / 2; i++)
+            for (int i = 0; i < sizeof(LightPatterns[pattern_num]) / sizeof(u16); i++)
             {
-                u32 pressed = DetectInput(DI_BUTTONS_DOWN);
+                u16 pattern = LightPatterns[pattern_num][i];
 
-                if (pressed & WPAD_BUTTON_A)
-                {
-                    break;
-                }
+                if (IS_LOOP(pattern)) // I don't think any of the patterns need a loop command.
+                    continue;
 
-                if (pressed & WPAD_BUTTON_B)
-                {
-                    goto PICK;
-                }
+                // duration is measured in 20 milliseconds
+                WIILIGHT_SetLevel(GET_GAIN(pattern));
+                WIILIGHT_TurnOn();
+                u32 pressed = wait_ms(GET_DURATION(pattern) * 20);
+                WIILIGHT_TurnOff();
 
                 if (pressed & WPAD_BUTTON_HOME)
                 {
@@ -720,34 +509,13 @@ PICK:
                     return 0;
                 }
 
-                u16 pattern = LightPatterns[pattern_num][i];
+                if (pressed & WPAD_BUTTON_B)
+                    goto PICK;
 
-                if (!IS_LOOP(pattern)) // I don't think any of the patterns need a loop command.
-                {
-                    int milliseconds = GET_DURATION(pattern) * 20; // duration is measured in 20 milliseconds
-                    struct timespec duration;
-                    duration.tv_sec = (time_t)(int)(milliseconds / 1000);
-                    duration.tv_nsec = (time_t)(milliseconds % 1000) * 1000000;
-                    WIILIGHT_SetLevel(GET_GAIN(pattern));
-                    if (duration.tv_nsec >= 0)
-                    {
-                        WIILIGHT_TurnOn();
-                        nanosleep(&duration, &duration);
-                        WIILIGHT_TurnOff();
-                    }
-
-                    struct timespec sleeper; // sleep for 1 millisecond
-                    sleeper.tv_sec = (time_t)0;
-                    sleeper.tv_nsec = (time_t)1000000;
-                    nanosleep(&sleeper, &sleeper);
-                }
+                if (pressed & WPAD_BUTTON_A)
+                    break;
             }
         }
-
-        struct timespec pause; // sleep for 1 second
-        pause.tv_sec = (time_t)1;
-        pause.tv_nsec = (time_t)0;
-        nanosleep(&pause, &pause);
     }
 
     return 0;

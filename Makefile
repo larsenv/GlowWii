@@ -17,7 +17,7 @@ include $(DEVKITPRO)/libogc2/wii_rules
 #---------------------------------------------------------------------------------
 TARGET		:=	$(notdir $(CURDIR))
 BUILD		:=	build
-SOURCES		:=	source
+SOURCES		:=	source libwiiinput/source
 DATA		:=	data
 INCLUDES	:=
 
@@ -33,7 +33,11 @@ LDFLAGS	=	-g $(MACHDEP) -Wl,-Map,$(notdir $@).map
 #---------------------------------------------------------------------------------
 # any extra libraries we wish to link with the project
 #---------------------------------------------------------------------------------
-LIBS	:=	-lwiikeyboard -lwiiuse -lbte -logc -lm
+LIBS	:=	-lwiiupdate -lfat -lwiikeyboard -lwiiuse -lbte -logc -lm
+
+# Version for the update check: the release tag when CI builds one, else meta.xml
+APP_VERSION	?=	$(if $(filter refs/tags/%,$(GITHUB_REF)),$(GITHUB_REF_NAME),$(shell sed -n 's:.*<version>\(.*\)</version>.*:\1:p' $(dir $(abspath $(firstword $(MAKEFILE_LIST))))apps/GlowWii/meta.xml))
+CFLAGS	+=	-DAPP_VERSION=\"$(APP_VERSION)\"
 
 WITH_WIIDRC	?=	0
 WITH_WUPC	?=	0
@@ -56,7 +60,7 @@ endif
 # list of directories containing libraries, this must be the top level containing
 # include and lib
 #---------------------------------------------------------------------------------
-LIBDIRS	:=	$(CURDIR)/portlibs/ppc
+LIBDIRS	:=	$(CURDIR)/portlibs/ppc $(CURDIR)/libwiiinput $(CURDIR)/libwiiupdate
 
 #---------------------------------------------------------------------------------
 # The .dol that goes into the Homebrew Channel package
@@ -119,9 +123,13 @@ export INCLUDE	:=	$(foreach dir,$(INCLUDES), -iquote $(CURDIR)/$(dir)) \
 export LIBPATHS	:= -L$(LIBOGC_LIB) $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 
 export OUTPUT	:=	$(CURDIR)/$(TARGET)
-.PHONY: $(BUILD) clean dist
+.PHONY: $(BUILD) clean dist libwiiupdate-lib
 
 #---------------------------------------------------------------------------------
+$(BUILD): libwiiupdate-lib
+libwiiupdate-lib:
+	@$(MAKE) --no-print-directory -C $(CURDIR)/libwiiupdate
+
 $(BUILD):
 	@[ -d $@ ] || mkdir -p $@
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
@@ -129,6 +137,7 @@ $(BUILD):
 #---------------------------------------------------------------------------------
 clean:
 	@echo clean ...
+	@$(MAKE) --no-print-directory -C $(CURDIR)/libwiiupdate clean 2>/dev/null || true
 	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).dol $(OUTPUT)-xz.dol dist
 
 #---------------------------------------------------------------------------------
